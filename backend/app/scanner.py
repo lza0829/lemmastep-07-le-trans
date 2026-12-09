@@ -8,12 +8,18 @@ import shutil
 import subprocess
 import time
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from .catalog import DRILLS, ENTRIES, PACKS
 from .modules import 并发窗 as concurrent_win
 from .modules import 邻包隔离 as pack_iso
+from .modules import 对读票 as compare_ticket
+
+# 助手（lake/lean）子进程的扫描预算：必须落在「导出耗时上限 8000ms」之内，
+# 超时只把助手轴判红，绝不抬进程异常、绝不拖垮导出门。
+LAKE_TIMEOUT_S = float(os.environ.get("助手构建超时秒") or "6")
 
 # 队内黑话不进对外文案；扫描仍认常见未收口/偷渡标记
 GAP_PATTERNS = [
@@ -35,6 +41,21 @@ class ScanStats:
     last_check_ms: float = 0.0
     last_ok: bool = False
     history: list[dict[str, Any]] = field(default_factory=list)
+
+
+@lru_cache(maxsize=None)
+def _anchor_block_pattern(anchor: str) -> re.Pattern[str]:
+    """锚点定理块边界正则，按锚点缓存编译。
+
+    边界口径必须与 ``modules.收口执行._block_span`` 保持一致；一轮扫描里
+    28 个锚点会被建表与异常审计各用一次，缓存编译可显著降低高负载下的
+    扫描 CPU 足迹与耗时抖动（判定结果不变）。
+    """
+    return re.compile(
+        rf"(theorem|lemma)\s+{re.escape(anchor)}\b[\s\S]*?"
+        rf"(?=\n(?:theorem|lemma|end|namespace|inductive|def)\b|\Z)",
+        re.M,
+    )
 
 
 class ProofWorkspace:
@@ -83,12 +104,7 @@ class ProofWorkspace:
 
     def theorem_has_gap(self, text: str, anchor: str) -> bool | None:
         """Find theorem block by anchor; True if gap marker inside until next theorem/end."""
-        # match theorem/def name
-        pat = re.compile(
-            rf"(theorem|lemma)\s+{re.escape(anchor)}\b[\s\S]*?(?=\n(?:theorem|lemma|end|namespace|inductive|def)\b|\Z)",
-            re.M,
-        )
-        m = pat.search(text)
+        m = _anchor_block_pattern(anchor).search(text)
         if not m:
             return None
         body = m.group(0)
@@ -130,6 +146,7 @@ class ProofWorkspace:
                 "耗时毫秒": round(ms, 2),
                 "底座对齐": False,
                 "演练世代": concurrent_win.演练世代(),
+                "对读世代": compare_ticket.开轮(),
                 "邻包违规": [],
             }
 
@@ -137,9 +154,14 @@ class ProofWorkspace:
         for p in PACKS:
             texts[p["编号"]] = self._read(p["文件锚"])
 
+        # 每个锚点的块缺口判定一轮只算一次：建状态行与文末异常审计共用，
+        # 避免同一批 28 个锚点做两遍正则块搜索（判定结果完全不变）。
+        anchor_gap: dict[str, bool | None] = {
+            e["锚"]: self.theorem_has_gap(texts.get(e["包"], ""), e["锚"]) for e in ENTRIES
+        }
+
         for e in ENTRIES:
-            text = texts.get(e["包"], "")
-            has_gap = self.theorem_has_gap(text, e["锚"])
+            has_gap = anchor_gap[e["锚"]]
             if has_gap is None:
                 status = "未找到"
                 unknown += 1
@@ -155,6 +177,7 @@ class ProofWorkspace:
             entry_rows.append(
                 {
                     "包编号": e["包"],
+                    "锚": e["锚"],
                     "标题": e["标题"],
                     "角色": e["角色"],
                     "状态": status,
@@ -185,7 +208,7 @@ class ProofWorkspace:
                     cwd=str(self.proofs_dir),
                     capture_output=True,
                     text=True,
-                    timeout=180,
+                    timeout=LAKE_TIMEOUT_S,
                     env={**os.environ},
                 )
                 # lake 可用时与无缺口双确认；失败不单独抬进程异常（避免误伤扫描轴）
@@ -208,8 +231,7 @@ class ProofWorkspace:
         expected_gaps = {e["锚"] for e in ENTRIES if not e["期望收口"]}
         unexpected = []
         for e in ENTRIES:
-            text = texts.get(e["包"], "")
-            has_gap = self.theorem_has_gap(text, e["锚"])
+            has_gap = anchor_gap[e["锚"]]
             if e["期望收口"] and has_gap:
                 unexpected.append(e["标题"])
             if (not e["期望收口"]) and has_gap is False:
@@ -251,6 +273,7 @@ class ProofWorkspace:
             "耗时毫秒": round(ms, 2),
             "底座对齐": ok,
             "演练世代": concurrent_win.演练世代(),
+            "对读世代": compare_ticket.开轮(),
             "邻包违规": neighbor_hits,
         }
 

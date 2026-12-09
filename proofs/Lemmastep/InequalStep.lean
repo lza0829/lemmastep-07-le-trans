@@ -18,7 +18,9 @@ theorem zero_le (n : Nat) : LE 0 n := by
 
 /-- 卡点：传递 -/
 theorem le_trans_gap {a b c : Nat} (h₁ : LE a b) (h₂ : LE b c) : LE a c := by
-  sorry
+  induction h₂ with
+  | refl n => exact h₁
+  | succ_r n m _ ih => exact LE.succ_r a m (ih h₁)
 
 /-- 卡点：反对称推相等 -/
 theorem le_antisymm_gap {a b : Nat} (h₁ : LE a b) (h₂ : LE b a) : a = b := by

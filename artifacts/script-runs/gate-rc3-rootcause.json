@@ -1,0 +1,8 @@
+{
+  "现象": "gate_harness.py --rounds 6 首次 canonical 运行第3轮 exit 3：门导出撕裂（check 门槛全绿=true，export 整包通过=false）",
+  "时间": "2026-12-09 04:42:4x-04:43:12",
+  "根因": "共享宿主 CPU 饥饿（load average 32.15/31.62/30.13）导致同一轮两次独立全库扫描耗时剧烈分化：r3 check 扫描 6096.56ms（<=8000 通过），r3 export 扫描 12743.27ms（>8000，收口耗时门判未过）。导出端点 整包通过 与其自身五门同真假，故 export=false 是八秒耗时门的正确裁决；非指纹/同票/邻包/数据不一致（通道世代撕裂检查未触发，exit code 非4）。",
+  "证据": "GET /api/history 记录索引42=04:42:55 整包扫描 6096.56ms 门闩可过；索引43=04:43:12 整包扫描 12743.27ms 门闩可过（history 的 结果 字段只含偷渡/异常/故障，不含8秒耗时门）",
+  "后续": "紧接 probe_rounds 6/6 rc0（扫描 1003-2638ms）、concurrent_window rc0（进程异常0）；core/final 规定四轮导出扫描均在 8000ms 内（最大观测 4546.61ms 为 check 侧，脚本断言耗时门通过）",
+  "原始日志": "gate_harness-6.first-rc3-loadspike.log"
+}

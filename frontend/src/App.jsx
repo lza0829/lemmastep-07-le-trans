@@ -2,6 +2,11 @@ import { useCallback, useEffect, useState } from 'react'
 
 const tabs = ['证册廊', '卡点台', '辅证匣', '收口灯', '禁偷渡', '演练步', '对读栏', '班况条']
 
+const PACK_LABELS = {
+  P01: '自然数阶', P02: '列表阶', P03: '双枝树阶',
+  P04: '键值阶', P05: '序关系阶', P06: '互斥归纳阶',
+}
+
 async function api(path, opts) {
   const res = await fetch(path, {
     headers: { 'Content-Type': 'application/json' },
@@ -32,6 +37,8 @@ export default function App() {
   const [drillRows, setDrillRows] = useState([])
   const [compare, setCompare] = useState([])
   const [exportText, setExportText] = useState('')
+  const [gapPack, setGapPack] = useState('全部')
+  const [closeResult, setCloseResult] = useState(null)
 
   const refreshStatus = useCallback(async () => {
     setStatus(await api('/api/status'))
@@ -142,6 +149,28 @@ export default function App() {
     }
   }
 
+  async function closeEntry(anchor, title) {
+    setBusy(true)
+    setFlash('')
+    setCloseResult(null)
+    try {
+      const r = await api('/api/close/entry', {
+        method: 'POST',
+        body: JSON.stringify({ 锚: anchor }),
+      })
+      setCloseResult({ title, ...r })
+      setFlash(
+        `真实收口完成 · ${title} · 同包超集比对${r.收口?.排序拼接比对?.前为后超集 ? '通过' : '异常'} · 门槛${r.门槛全绿 ? '全绿' : '有红'}`,
+      )
+      setCatalog(await api('/api/catalog'))
+      await refreshStatus()
+    } catch (e) {
+      setFlash(`收口被拒（整笔回滚）：${String(e.message || e)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <div className="shell">
       <header className="brand">
@@ -204,6 +233,59 @@ export default function App() {
                 ))}
               </tbody>
             </table>
+
+            <div className="closure-panel">
+              <h3>序关系阶 · 真实收口作业（P05）</h3>
+              <p className="lead">
+                收口由后端在 <code>proofs/Lemmastep/InequalStep.lean</code> 内做锚点级事务改写并重扫，
+                强制同包已收口集合只增不减、序自反/序后继/零为下界三条仍在；这不是页面开关。
+              </p>
+              <table>
+                <thead>
+                  <tr><th>锚点</th><th>标题</th><th>实得状态</th><th>期望</th><th>操作</th></tr>
+                </thead>
+                <tbody>
+                  {(catalog?.条目 || []).filter((r) => r.包编号 === 'P05').map((r) => (
+                    <tr key={r.标题}>
+                      <td>{r.角色}</td>
+                      <td>{r.标题}</td>
+                      <td><Badge ok={r.状态 === '已收口'} text={r.状态} /></td>
+                      <td>{r.期望收口}</td>
+                      <td>
+                        {r.期望收口 === '是' && r.状态 !== '已收口' ? (
+                          <button
+                            className="action"
+                            disabled={busy}
+                            onClick={() => closeEntry(r.锚, r.标题)}
+                          >
+                            真实收口
+                          </button>
+                        ) : (
+                          <span className="muted">
+                            {r.状态 === '已收口' ? '已保全' : '底座卡点留红'}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {closeResult && (
+                <div className="closure-receipt">
+                  <p>
+                    <strong>{closeResult.title}</strong> 收口回执：
+                    前指纹 <code>{closeResult.收口?.收口前标题指纹}</code>
+                    {' → '}后指纹 <code>{closeResult.收口?.收口后标题指纹}</code>
+                  </p>
+                  <p>
+                    超集比对：{String(closeResult.收口?.排序拼接比对?.前为后超集)}；
+                    新增：{JSON.stringify(closeResult.收口?.排序拼接比对?.新增 || [])}；
+                    门槛全绿：{String(closeResult.门槛全绿)}
+                  </p>
+                  <pre className="export-box">{JSON.stringify(closeResult.收口?.保护标题核对 || {}, null, 2)}</pre>
+                </div>
+              )}
+            </div>
           </>
         )}
 
@@ -215,6 +297,15 @@ export default function App() {
               <button className="action secondary" disabled={busy} onClick={() => loadTab('卡点台')}>
                 扫描缺口
               </button>
+              <label className="pack-filter">
+                包过滤：
+                <select value={gapPack} onChange={(e) => setGapPack(e.target.value)}>
+                  <option value="全部">全部包</option>
+                  {Object.entries(PACK_LABELS).map(([code, name]) => (
+                    <option key={code} value={code}>{code} {name}</option>
+                  ))}
+                </select>
+              </label>
             </div>
             <table>
               <thead>
@@ -227,7 +318,9 @@ export default function App() {
                 </tr>
               </thead>
               <tbody>
-                {gaps.map((g, i) => (
+                {gaps
+                  .filter((g) => gapPack === '全部' || g.包编号 === gapPack)
+                  .map((g, i) => (
                   <tr key={`${g.标题}-${i}`}>
                     <td>{g.包编号}</td>
                     <td>{g.标题}</td>
@@ -236,8 +329,8 @@ export default function App() {
                     <td>{g.期望收口}</td>
                   </tr>
                 ))}
-                {!gaps.length && (
-                  <tr><td colSpan={5} className="muted">当前没有未收口缺口。</td></tr>
+                {!gaps.filter((g) => gapPack === '全部' || g.包编号 === gapPack).length && (
+                  <tr><td colSpan={5} className="muted">当前过滤条件下没有未收口缺口。</td></tr>
                 )}
               </tbody>
             </table>

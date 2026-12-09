@@ -210,3 +210,46 @@ th {
 .muted { color: var(--muted); }
 .ok { color: var(--ok); }
 .bad { color: var(--bad); }
+
+.pack-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-left: 0.9rem;
+  font-size: 0.92rem;
+  color: var(--ink);
+}
+.pack-filter select {
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  font: inherit;
+}
+
+.closure-panel {
+  margin-top: 1.6rem;
+  padding: 1rem 1.1rem 1.2rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: linear-gradient(180deg, #f7faf5 0%, #ffffff 60%);
+}
+.closure-panel h3 { margin: 0 0 0.35rem; }
+.closure-panel code,
+.closure-receipt code {
+  background: #eef2ea;
+  padding: 0.08rem 0.35rem;
+  border-radius: 4px;
+  font-family: "DM Mono", ui-monospace, monospace;
+  font-size: 0.82em;
+  word-break: break-all;
+}
+.closure-receipt {
+  margin-top: 0.9rem;
+  padding: 0.8rem 0.9rem;
+  border-left: 4px solid var(--bamboo-deep);
+  background: #f4f7f1;
+  border-radius: 0 8px 8px 0;
+}
+.closure-receipt p { margin: 0.3rem 0; font-size: 0.9rem; }
+.closure-receipt .export-box { max-height: 260px; margin-top: 0.5rem; }

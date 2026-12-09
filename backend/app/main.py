@@ -13,6 +13,7 @@ from .catalog import DRILLS, PACKS
 from .modules import 权威账本 as authority
 from .modules import 导出闸 as export_gate
 from .modules import 对读票 as compare_ticket
+from .modules import 收口执行 as closer
 from .scanner import ProofWorkspace
 
 PROOFS = Path(
@@ -36,6 +37,14 @@ ws = ProofWorkspace(PROOFS)
 
 class DrillBody(BaseModel):
     编号: str = Field(min_length=1)
+
+
+class CloseBody(BaseModel):
+    锚: str = Field(min_length=1)
+
+
+class PackBody(BaseModel):
+    包编号: str = Field(min_length=1)
 
 
 def _gates(extra: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -143,6 +152,57 @@ def check_run():
     }
 
 
+@app.post("/api/close/entry")
+def close_entry(body: CloseBody):
+    """真实收口：在证明源内做锚点级事务改写并强制同包超集不变量。
+
+    不是页面开关——写盘的是 Lean 证明，扫描从源文件重新判定；
+    守卫破裂时执行器已回滚并返回 409。
+    """
+    try:
+        evidence = closer.execute_closure(ws, body.锚)
+    except closer.收口拒绝 as e:
+        raise HTTPException(
+            status_code=409,
+            detail={"原因": e.原因, "证据": e.证据},
+        ) from e
+    scan = evidence.pop("扫描", None) or ws.full_scan()
+    gates = _gates({"扫描": scan, "耗时毫秒": scan.get("耗时毫秒", ws.stats.last_check_ms)})
+    return {
+        "收口": evidence,
+        "扫描": scan,
+        "门槛": gates,
+        "门槛全绿": all(g["通过"] for g in gates.values()),
+        "对读通道": compare_ticket.通道世代(),
+    }
+
+
+@app.post("/api/scan/pack")
+def scan_pack(body: PackBody):
+    """单包接口扫描（无关包隔离核对用）：底层仍是同一次全库扫描快照。"""
+    pack = next((p for p in PACKS if p["编号"] == body.包编号), None)
+    if pack is None:
+        raise HTTPException(status_code=404, detail=f"未知包编号：{body.包编号}")
+    scan = ws.full_scan()
+    rows = [r for r in scan.get("条目") or [] if r.get("包编号") == body.包编号]
+    return {
+        "包编号": body.包编号,
+        "包名": pack["包名"],
+        "说明": pack["说明"],
+        "条目": rows,
+        "包况": {
+            "条目数": len(rows),
+            "已收口": sum(1 for r in rows if r.get("状态") == "已收口"),
+            "未收口": sum(1 for r in rows if r.get("状态") == "未收口"),
+        },
+        "全库统计": scan.get("统计"),
+        "异常条目": scan.get("异常条目"),
+        "邻包违规": scan.get("邻包违规"),
+        "耗时毫秒": scan.get("耗时毫秒"),
+        "对读通道": compare_ticket.通道世代(),
+    }
+
+
 @app.get("/api/limits")
 def limits():
     scan = ws.full_scan()
@@ -228,6 +288,11 @@ def export_summary():
     for r in scan.get("条目") or []:
         lines.append(f"- 〔{r['包编号']}〕{r['标题']} · {r['状态']} · 期望{r['期望收口']}")
     text = "\n".join(lines)
+    p05_sealed = [
+        r["标题"]
+        for r in scan.get("条目") or []
+        if r.get("包编号") == "P05" and r.get("状态") == "已收口"
+    ]
     return {
         "标题": "收口摘要",
         "正文": text,
@@ -235,10 +300,13 @@ def export_summary():
         "整包通过": bool(export_pass),
         "门槛全绿": all(g["通过"] for g in gates.values()),
         "快照指纹": compare_ticket.快照指纹(scan),
+        "标题集合指纹": compare_ticket.标题集合指纹(p05_sealed),
+        "标题指纹行": export_gate.标题指纹行(scan),
     }
 
 
 def time_str() -> str:
     import time
 
-    return time.strftime("%Y-%m-%d %H:%M:%S")
+    t = time.time()
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t)) + f".{int(t * 1000) % 1000:03d}"

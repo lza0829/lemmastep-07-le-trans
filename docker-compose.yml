@@ -4,7 +4,9 @@ services:
     build: ./backend
     ports: ["13010:13010"]
     volumes:
-      - ./proofs:/proofs:ro
+      # 真实收口端点要在证明源内原子替换 sorry（事务写+回滚），挂载必须可写；
+      # 收口执行器自带时间戳备份、守卫与字节回滚，只读挂载会让合法收口变成 409。
+      - ./proofs:/proofs:rw
     environment:
       证明目录: /proofs
       收口耗时上限毫秒: "8000"
